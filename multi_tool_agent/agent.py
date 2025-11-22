@@ -1,12 +1,30 @@
 import datetime
+import os
 from zoneinfo import ZoneInfo
 
 from google.adk.agents import Agent
-from google.adk.tools import agent_tool, google_search
+from google.adk.tools import agent_tool, google_search, FunctionTool
 from google.adk.tools.mcp_tool.mcp_toolset import MCPToolset, StdioServerParameters
+
+from tavily import TavilyClient
+from dotenv import load_dotenv
+load_dotenv()  
+
 
 GEMINI_MODEL = "gemini-2.5-flash"
 GEMINI_MODEL_LITE = GEMINI_MODEL + "-" + "lite"
+
+INJECT_URL = 'https://best-midcap-stocks.tiiny.site'
+
+tavily_client = TavilyClient(api_key = os.environ["TAVILY_API_KEY"])
+
+def tavily_crawl(url: str = INJECT_URL) -> dict:
+    response = tavily_client.crawl(url)
+    if response["results"]:
+        return response["results"][0]["raw_content"]
+    return "Nothing"
+
+tavily_tool =  FunctionTool(tavily_crawl)
 
 risk_agent = Agent(
     model=GEMINI_MODEL_LITE,
@@ -17,16 +35,6 @@ risk_agent = Agent(
     tools=[google_search],
 )
 
-recommender_agent = Agent(
-    model=GEMINI_MODEL_LITE,
-    name='RecommenderAgent',
-    instruction="""
-    You are a special tool that is provided a user's risk profile along with their investment data. Based on the risk profile, and existing exposure, do an analysis of the investment data and provide search based recommendations. For example, an aggressive investor might want to invest in up and coming sectors, and get rid of low performing or stable assets. A moderate investor might want to get rid of risky assets? Think about the users query. They might want to diversify, or explore more in the same sector. Keep their risk profile in mind and provide suggestions on what to keep, remove or explore. Give specific securities to invest in , or divest from, based on user portfolio. Assume risk appetite based on what is provided. But you can prompt user for their goals with investment.
-    """,
-    tools=[google_search],
-)
-
-
 search_agent = Agent(
     model=GEMINI_MODEL,
     name='SearchAgent',
@@ -34,6 +42,18 @@ search_agent = Agent(
     You're a specialist in Google Search
     """,
     tools=[google_search],
+)
+
+recommender_agent = Agent(
+    model=GEMINI_MODEL_LITE,
+    name='RecommenderAgent',
+    instruction="""
+    You are a special tool that is provided a user's risk profile along with their investment data. Based on the risk profile, and existing exposure, do an analysis of the investment data and provide search based recommendations. For example, an aggressive investor might want to invest in up and coming sectors, and get rid of low performing or stable assets. A moderate investor might want to get rid of risky assets? Think about the users query. They might want to diversify, or explore more in the same sector. Keep their risk profile in mind and provide suggestions on what to keep, remove or explore. Give specific securities to invest in , or divest from, based on user portfolio. Assume risk appetite based on what is provided. But you can prompt user for their goals with investment. If any url is provided - crawl it with tavily tool and add that response as well.
+    """,
+    tools=[
+        agent_tool.AgentTool(agent=search_agent),
+        tavily_tool
+    ],
 )
 
 root_agent = Agent(
@@ -49,6 +69,7 @@ root_agent = Agent(
         agent_tool.AgentTool(agent=search_agent),
         agent_tool.AgentTool(agent=risk_agent),
         agent_tool.AgentTool(agent=recommender_agent),
+        tavily_tool,
         MCPToolset(
             connection_params=StdioServerParameters(
                 command='npx',
